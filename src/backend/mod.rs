@@ -86,6 +86,16 @@ pub struct StartRequest {
     pub config: MachineConfig,
     pub disk_path: PathBuf,
     pub runtime_dir: PathBuf,
+    /// When present, boot the guest installer instead of the configured guest
+    /// boot source. The installer must write to the same disk.
+    pub install: Option<InstallBoot>,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstallBoot {
+    pub kernel: PathBuf,
+    pub initrd: PathBuf,
+    pub cmdline: String,
 }
 
 /// A backend that can execute a complete virtual machine.

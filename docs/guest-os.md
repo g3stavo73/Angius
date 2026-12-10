@@ -3,6 +3,13 @@
 Angius uses a distribution-independent `angius.guest/v1` profile. The machine
 manager never hardcodes Debian or Arch Linux.
 
+The profile currently models Linux installation media. Windows and macOS are
+separate ecosystems with different licensing, firmware, and automation; they
+are not represented by a Linux guest profile. See
+[the operating system ecosystem study](operating-system-ecosystem-study.md).
+macOS guests are unsupported on Linux hosts. Windows Server 2025 is the intended
+first Windows target.
+
 ## Profile fields
 
 - `distribution` and `version`;
@@ -45,6 +52,17 @@ let arch = GuestOsProfile::arch_linux_iso(
 Arch Linux requires UEFI in the built-in profile. Set
 `firmware.mode = "uefi"` and provide OVMF code/vars paths. Debian accepts BIOS or
 UEFI.
+
+## Unattended Debian installation
+
+Debian can be installed from the official netboot kernel and initrd with a
+generated preseed document. `MachineManager::install_debian` runs the installer,
+requires an install marker in the serial log, switches the boot source to the
+installed disk and optionally verifies a first-boot marker. See
+[install.md](install.md).
+
+This path uses Debian's own installer and archive. Angius does not build a Linux
+distribution or a kernel.
 
 ## Image policy
 

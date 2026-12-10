@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::{
-    BackendCapabilities, ExecutionMode, MachineBackend, MachineRuntimeStatus, RunningMachine,
-    StartRequest,
+    BackendCapabilities, ExecutionMode, InstallBoot, MachineBackend, MachineRuntimeStatus,
+    RunningMachine, StartRequest,
 };
 use crate::config::{FirmwareConfig, GuestArch, MachineConfig, MemoryBacking};
 use crate::error::BackendError;
@@ -115,7 +115,10 @@ impl QemuBackend {
         }
 
         add_disk(&mut args, &request.disk_path, &request.config);
-        add_boot_source(&mut args, &request.config)?;
+        match &request.install {
+            Some(install) => add_install_boot(&mut args, install),
+            None => add_boot_source(&mut args, &request.config)?,
+        }
         add_firmware(&mut args, &request.config)?;
         add_network(&mut args, &request.config)?;
 
@@ -507,6 +510,13 @@ fn add_disk(args: &mut Vec<OsString>, disk: &Path, config: &MachineConfig) {
     );
 }
 
+fn add_install_boot(args: &mut Vec<OsString>, install: &InstallBoot) {
+    push_pair(args, "-kernel", install.kernel.display().to_string());
+    push_pair(args, "-initrd", install.initrd.display().to_string());
+    push_pair(args, "-append", install.cmdline.clone());
+    push_pair(args, "-boot", "order=c,menu=off");
+}
+
 fn add_boot_source(args: &mut Vec<OsString>, config: &MachineConfig) -> Result<(), BackendError> {
     use crate::guest::BootSource;
     match &config.guest.boot_source {
@@ -670,6 +680,7 @@ mod tests {
             },
             disk_path: "/tmp/test.raw".into(),
             runtime_dir: "/tmp/angius-test-runtime".into(),
+            install: None,
         }
     }
 
@@ -696,6 +707,26 @@ mod tests {
         assert!(args.iter().any(|arg| arg.starts_with("unix:")));
         assert!(args.iter().any(|arg| arg.contains("accel=tcg")));
         assert!(!args.iter().any(|arg| arg.contains("tcp:")));
+    }
+
+    #[test]
+    fn install_boot_uses_kernel_and_preseed_url() {
+        let mut request = request();
+        request.install = Some(InstallBoot {
+            kernel: "/tmp/linux".into(),
+            initrd: "/tmp/initrd.gz".into(),
+            cmdline: "auto=true preseed/url=http://10.0.2.2:4567/preseed.cfg".to_string(),
+        });
+        let spec = QemuBackend::discover()
+            .command_for(&request, &capabilities())
+            .unwrap();
+        let args = spec.arg_strings();
+        assert!(args.contains(&"-kernel".to_string()));
+        assert!(args.contains(&"/tmp/linux".to_string()));
+        assert!(args.contains(&"-initrd".to_string()));
+        assert!(args.contains(&"/tmp/initrd.gz".to_string()));
+        assert!(args.iter().any(|arg| arg.contains("preseed/url=")));
+        assert!(!args.contains(&"-cdrom".to_string()));
     }
 
     #[test]

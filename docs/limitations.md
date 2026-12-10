@@ -27,6 +27,18 @@
   restore are not implemented.
 - Guest image download, signature verification beyond SHA-256, and image update
   management are not implemented.
+- The unattended Debian installer path is verified only with Debian 12
+  (bookworm) x86_64, QEMU TCG, the `deb.debian.org` archive and an 8 GiB virtio
+  disk. KVM, other Debian versions, other mirrors, aarch64 and graphical package
+  sets were not exercised. Do not describe a rendered preseed as a completed
+  installation.
+- Windows guests are not implemented. Windows Server 2025 is the intended first
+  Windows target; Windows 11 additionally requires vTPM, Secure Boot-capable
+  OVMF, and a supported CPU model.
+- macOS guests are unsupported on Linux hosts. Apple's license permits macOS
+  virtualization only on Apple-branded hardware, and Apple's supported macOS VM
+  path is the Virtualization framework, not QEMU. See
+  [the operating system ecosystem study](operating-system-ecosystem-study.md).
 - No frontend or CLI is provided. Angius is a library.
 - No security isolation claim is made beyond the QEMU process and the private
   QMP socket. Guest/host separation depends on QEMU and the host kernel.

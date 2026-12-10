@@ -25,15 +25,21 @@ runs a Linux guest on top of AvanT-managed artificial resources and QEMU.
 - isolated-by-default networking and loopback-only port forwards;
 - validated machine lifecycle: define, validate, create, start, status, graceful
   shutdown, forced stop and release;
+- an unattended Debian installer path (`angius.install/v1`) with a generated
+  preseed, loopback-only HTTP delivery, install-marker enforcement and a
+  first-boot marker check before a machine is called verified;
 - tests for lifecycle, resource validation, checksum verification, QEMU command
-  construction and backend errors;
+  construction, installer planning, preseed injection rejection and backend
+  errors;
 - a real guest boot smoke test using an official Alpine Linux ISO when
   `ANGIUS_TEST_ISO` and its SHA-256 are supplied.
 
 The QEMU backend has been exercised on Linux x86_64 with QEMU TCG and a real
-Alpine Linux 3.22 guest boot. KVM was not available on that host. Debian and Arch
-Linux profiles are implemented as configurable guest profiles but were not
-booted in that environment. See [docs/limitations.md](docs/limitations.md).
+Alpine Linux 3.22 guest boot. An unattended Debian 12 (bookworm) installation
+was also completed end to end, including a first boot from the installed disk.
+KVM was not available on that host. Arch Linux remains an implemented guest
+profile that has not been booted in that environment. See
+[docs/limitations.md](docs/limitations.md).
 
 ## Relationship to AvanT
 
@@ -143,6 +149,8 @@ The machine configuration and guest profile are documented in
 - [Architecture](docs/architecture.md)
 - [Machine specification](docs/machine-spec.md)
 - [Guest operating systems](docs/guest-os.md)
+- [Automated Debian installation](docs/install.md)
+- [Operating system ecosystem research and integration study](docs/operating-system-ecosystem-study.md)
 - [Execution backends and QEMU](docs/backends.md)
 - [AvanT C ABI integration](docs/avant-integration.md)
 - [Security and limitations](docs/limitations.md)

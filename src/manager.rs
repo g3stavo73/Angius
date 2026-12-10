@@ -9,11 +9,12 @@ use crate::avant::{
     AhrBuild, AhrValidation, AvanTCapabilities, AvanTProvider, EXPECTED_ABI_VERSION,
 };
 use crate::backend::{
-    ExecutionMode, MachineBackend, MachineRuntimeStatus, RunningMachine, StartRequest,
+    ExecutionMode, InstallBoot, MachineBackend, MachineRuntimeStatus, RunningMachine, StartRequest,
 };
-use crate::config::{MachineConfig, MemoryBacking};
-use crate::error::{AngiusError, Result};
-use crate::guest::{GuestManager, GuestOsProfile};
+use crate::config::{MachineConfig, MemoryBacking, NetworkConfig};
+use crate::error::{AngiusError, BackendError, Result};
+use crate::guest::{BootSource, GuestManager, GuestOsProfile};
+use crate::install::{DebianInstallPlan, PreseedServer};
 use crate::storage::{DiskInfo, StorageManager};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,9 @@ pub enum MachineState {
     Validated,
     Created,
     Starting,
+    Installing,
+    InstalledUnverified,
+    InstalledVerified,
     Running,
     ShuttingDown,
     Stopped,
@@ -36,6 +40,9 @@ impl MachineState {
             Self::Validated => "validated",
             Self::Created => "created",
             Self::Starting => "starting",
+            Self::Installing => "installing",
+            Self::InstalledUnverified => "installed_unverified",
+            Self::InstalledVerified => "installed_verified",
             Self::Running => "running",
             Self::ShuttingDown => "shutting_down",
             Self::Stopped => "stopped",
@@ -72,6 +79,20 @@ pub struct MachineStatus {
     pub disk_path: PathBuf,
     pub serial_log: Option<PathBuf>,
     pub capacity_json: Option<String>,
+    pub install_verified: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstallOutcome {
+    pub serial_log: PathBuf,
+    pub install_marker_observed: bool,
+    pub boot_source: BootSource,
+}
+
+#[derive(Debug, Clone)]
+pub struct BootVerification {
+    pub serial_log: PathBuf,
+    pub boot_marker_observed: bool,
 }
 
 /// Owns one virtual computer's lifecycle.
@@ -87,6 +108,9 @@ pub struct MachineManager<P: AvanTProvider, B: MachineBackend> {
     built: Option<AhrBuild>,
     running: Option<B::Running>,
     disk: Option<DiskInfo>,
+    preseed_server: Option<PreseedServer>,
+    install_plan: Option<DebianInstallPlan>,
+    install_verified: bool,
 }
 
 impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
@@ -125,6 +149,9 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
             built: None,
             running: None,
             disk: None,
+            preseed_server: None,
+            install_plan: None,
+            install_verified: false,
         })
     }
 
@@ -240,7 +267,11 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
     }
 
     pub fn start(&mut self) -> Result<()> {
-        self.require_state(&[MachineState::Created])?;
+        self.require_state(&[
+            MachineState::Created,
+            MachineState::InstalledUnverified,
+            MachineState::InstalledVerified,
+        ])?;
         let disk = self
             .disk
             .as_ref()
@@ -250,6 +281,7 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
             config: self.config.clone(),
             disk_path: disk.path.clone(),
             runtime_dir: self.runtime_dir.clone(),
+            install: None,
         };
         match self.backend.start(request) {
             Ok(running) => {
@@ -261,6 +293,177 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
                 self.state = MachineState::Failed;
                 Err(AngiusError::Backend(error))
             }
+        }
+    }
+
+    /// Start a Debian netboot installer. The caller must have created the disk
+    /// first. The preseed server is kept alive for the whole installation.
+    pub fn start_install(&mut self, plan: &DebianInstallPlan) -> Result<()> {
+        self.require_state(&[MachineState::Created])?;
+        plan.validate()?;
+        if plan.architecture != self.config.guest_architecture {
+            return Err(AngiusError::Rejected(format!(
+                "installer architecture {} does not match machine architecture {}",
+                plan.architecture, self.config.guest_architecture
+            )));
+        }
+        if !matches!(self.config.network, NetworkConfig::User { .. }) {
+            return Err(AngiusError::Rejected(
+                "Debian installation requires network.backend='user' so the installer can reach the preseed server at 10.0.2.2"
+                    .to_string(),
+            ));
+        }
+        let disk = self
+            .disk
+            .as_ref()
+            .ok_or_else(|| AngiusError::WrongState("disk has not been created".to_string()))?;
+        let document = plan.preseed.render()?;
+        let server = PreseedServer::start(document)?;
+        let cmdline = plan.kernel_cmdline(server.port())?;
+        let request = StartRequest {
+            config: self.config.clone(),
+            disk_path: disk.path.clone(),
+            runtime_dir: self.runtime_dir.clone(),
+            install: Some(InstallBoot {
+                kernel: plan.kernel.clone(),
+                initrd: plan.initrd.clone(),
+                cmdline,
+            }),
+        };
+        self.state = MachineState::Installing;
+        match self.backend.start(request) {
+            Ok(running) => {
+                self.running = Some(running);
+                self.preseed_server = Some(server);
+                self.install_plan = Some(plan.clone());
+                Ok(())
+            }
+            Err(error) => {
+                self.state = MachineState::Failed;
+                Err(AngiusError::Backend(error))
+            }
+        }
+    }
+
+    pub fn install_debian(
+        &mut self,
+        plan: &DebianInstallPlan,
+        timeout: Duration,
+    ) -> Result<InstallOutcome> {
+        self.start_install(plan)?;
+        self.wait_for_install(timeout)
+    }
+
+    /// Wait for the installer VM to exit and require its completion marker in
+    /// the serial log. A missing marker is a failed installation, not success.
+    pub fn wait_for_install(&mut self, timeout: Duration) -> Result<InstallOutcome> {
+        self.require_state(&[MachineState::Installing])?;
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let status = match self.running.as_mut() {
+                Some(running) => running.status(),
+                None => {
+                    self.state = MachineState::Failed;
+                    return Err(AngiusError::WrongState(
+                        "no installer backend is running".to_string(),
+                    ));
+                }
+            };
+            match status {
+                Ok(_) => {}
+                Err(BackendError::Exited(exit_status)) => {
+                    self.running = None;
+                    self.preseed_server = None;
+                    let serial_log = self.runtime_dir.join("serial.log");
+                    let marker = self
+                        .install_plan
+                        .as_ref()
+                        .map(|plan| plan.preseed.install_marker.clone())
+                        .unwrap_or_default();
+                    let observed = marker_observed(&serial_log, &marker);
+                    if !observed {
+                        self.state = MachineState::Failed;
+                        return Err(AngiusError::Rejected(format!(
+                            "installer exited with {exit_status:?} without writing the install marker '{marker}' to {}",
+                            serial_log.display()
+                        )));
+                    }
+                    let disk = self
+                        .disk
+                        .as_ref()
+                        .ok_or_else(|| {
+                            AngiusError::WrongState("disk has not been created".to_string())
+                        })?
+                        .path
+                        .clone();
+                    self.config.guest.boot_source = BootSource::Disk {
+                        path: disk.clone(),
+                        sha256: None,
+                    };
+                    self.state = MachineState::InstalledUnverified;
+                    return Ok(InstallOutcome {
+                        serial_log,
+                        install_marker_observed: true,
+                        boot_source: self.config.guest.boot_source.clone(),
+                    });
+                }
+                // QEMU may close the QMP socket while it exits after the
+                // installer's reboot. Retry until the process is reaped.
+                Err(BackendError::Io(_)) | Err(BackendError::Qmp(_)) => {}
+                Err(error) => {
+                    self.state = MachineState::Failed;
+                    return Err(AngiusError::Backend(error));
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                if let Some(running) = self.running.as_mut() {
+                    let _ = running.stop();
+                }
+                self.running = None;
+                self.preseed_server = None;
+                self.state = MachineState::Failed;
+                return Err(AngiusError::Backend(BackendError::Timeout(
+                    "Debian installer did not finish".to_string(),
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Boot the installed disk and look for the first-boot marker installed by
+    /// the preseed late command. A timeout is reported as a failure.
+    pub fn verify_installed_boot(&mut self, timeout: Duration) -> Result<BootVerification> {
+        self.require_state(&[
+            MachineState::InstalledUnverified,
+            MachineState::InstalledVerified,
+            MachineState::Running,
+        ])?;
+        if self.state != MachineState::Running {
+            self.start()?;
+        }
+        let serial_log = self.runtime_dir.join("serial.log");
+        let marker = self
+            .install_plan
+            .as_ref()
+            .map(|plan| plan.preseed.boot_marker.clone())
+            .unwrap_or_default();
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if marker_observed(&serial_log, &marker) {
+                self.install_verified = true;
+                self.state = MachineState::InstalledVerified;
+                return Ok(BootVerification {
+                    serial_log,
+                    boot_marker_observed: true,
+                });
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(AngiusError::Backend(BackendError::Timeout(format!(
+                    "guest did not write the boot marker '{marker}' to {}",
+                    serial_log.display()
+                ))));
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -310,11 +513,12 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
             disk_path: self.config.storage.disk.path.clone(),
             serial_log,
             capacity_json,
+            install_verified: self.install_verified,
         })
     }
 
     pub fn shutdown(&mut self, timeout: Duration) -> Result<()> {
-        self.require_state(&[MachineState::Running])?;
+        self.require_state(&[MachineState::Running, MachineState::InstalledVerified])?;
         self.state = MachineState::ShuttingDown;
         let running = self
             .running
@@ -334,11 +538,18 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        self.require_state(&[MachineState::Running, MachineState::ShuttingDown])?;
+        self.require_state(&[
+            MachineState::Running,
+            MachineState::ShuttingDown,
+            MachineState::Installing,
+            MachineState::InstalledUnverified,
+            MachineState::InstalledVerified,
+        ])?;
         if let Some(running) = self.running.as_mut() {
             running.stop()?;
         }
         self.running = None;
+        self.preseed_server = None;
         self.state = MachineState::Stopped;
         Ok(())
     }
@@ -346,11 +557,19 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
     pub fn release(&mut self) -> Result<()> {
         if matches!(
             self.state,
-            MachineState::Running | MachineState::ShuttingDown
-        ) {
+            MachineState::Running
+                | MachineState::ShuttingDown
+                | MachineState::Installing
+                | MachineState::InstalledUnverified
+                | MachineState::InstalledVerified
+        ) && self.running.is_some()
+        {
             self.stop()?;
         }
         self.running = None;
+        self.preseed_server = None;
+        self.install_plan = None;
+        self.install_verified = false;
         self.built = None;
         self.disk = None;
         if self.runtime_dir.exists() {
@@ -406,6 +625,15 @@ impl<P: AvanTProvider, B: MachineBackend> Drop for MachineManager<P, B> {
     }
 }
 
+fn marker_observed(path: &Path, marker: &str) -> bool {
+    if marker.is_empty() {
+        return false;
+    }
+    std::fs::read_to_string(path)
+        .map(|content| content.contains(marker))
+        .unwrap_or(false)
+}
+
 fn default_runtime_dir(config: &MachineConfig) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_RUNTIME_ID: AtomicU64 = AtomicU64::new(0);
@@ -428,11 +656,13 @@ mod tests {
         StorageConfig, MACHINE_SCHEMA,
     };
     use crate::error::{AvanTError, BackendError};
+    use crate::install::{DebianInstallPlan, DebianPreseed};
     use std::cell::RefCell;
     use std::rc::Rc;
 
     struct MockRunning {
         stopped: bool,
+        exited: bool,
         mode: ExecutionMode,
     }
 
@@ -444,6 +674,9 @@ mod tests {
             self.mode
         }
         fn status(&mut self) -> std::result::Result<MachineRuntimeStatus, BackendError> {
+            if self.exited {
+                return Err(BackendError::Exited(None));
+            }
             Ok(if self.stopped {
                 MachineRuntimeStatus::Shutdown
             } else {
@@ -483,9 +716,18 @@ mod tests {
             })
         }
         fn start(&self, request: StartRequest) -> std::result::Result<Self::Running, BackendError> {
+            let install = request.install.is_some();
+            if install {
+                std::fs::create_dir_all(&request.runtime_dir)?;
+                std::fs::write(
+                    request.runtime_dir.join("serial.log"),
+                    format!("{}\n", crate::install::INSTALL_MARKER),
+                )?;
+            }
             self.started.borrow_mut().push(request);
             Ok(MockRunning {
                 stopped: false,
+                exited: install,
                 mode: ExecutionMode::Tcg,
             })
         }
@@ -654,5 +896,79 @@ mod tests {
         let (_directory, mut manager, _) = setup();
         manager.validate().unwrap();
         assert!(matches!(manager.start(), Err(AngiusError::WrongState(_))));
+    }
+
+    #[test]
+    fn debian_install_requires_user_network_and_marker() {
+        let (_directory, mut manager, started) = setup();
+        manager.config.network = NetworkConfig::User {
+            host_forwards: Vec::new(),
+        };
+        manager.validate().unwrap();
+        manager.create().unwrap();
+        let plan = DebianInstallPlan::new(
+            "12",
+            GuestArch::X86_64,
+            "/tmp/linux",
+            "/tmp/initrd.gz",
+            DebianPreseed::new(
+                "angius-test",
+                "$6$rounds=5000$salt$hashhashhashhashhashhashhashhash",
+                "angius",
+                "$6$rounds=5000$salt$hashhashhashhashhashhashhashhash",
+                "/dev/vda",
+            ),
+        );
+        let outcome = manager
+            .install_debian(&plan, Duration::from_secs(2))
+            .unwrap();
+        assert!(outcome.install_marker_observed);
+        assert_eq!(manager.state(), MachineState::InstalledUnverified);
+        assert!(matches!(
+            manager.config.guest.boot_source,
+            crate::guest::BootSource::Disk { .. }
+        ));
+        {
+            let requests = started.borrow();
+            assert_eq!(requests.len(), 1);
+            assert!(requests[0].install.is_some());
+        }
+
+        manager.start().unwrap();
+        std::fs::write(
+            manager.runtime_dir().join("serial.log"),
+            format!("{}\n", crate::install::BOOT_MARKER),
+        )
+        .unwrap();
+        let verification = manager
+            .verify_installed_boot(Duration::from_secs(1))
+            .unwrap();
+        assert!(verification.boot_marker_observed);
+        assert_eq!(manager.state(), MachineState::InstalledVerified);
+        assert!(manager.status().unwrap().install_verified);
+    }
+
+    #[test]
+    fn debian_install_rejects_isolated_network() {
+        let (_directory, mut manager, _) = setup();
+        manager.validate().unwrap();
+        manager.create().unwrap();
+        let plan = DebianInstallPlan::new(
+            "12",
+            GuestArch::X86_64,
+            "/tmp/linux",
+            "/tmp/initrd.gz",
+            DebianPreseed::new(
+                "angius-test",
+                "$6$rounds=5000$salt$hashhashhashhashhashhashhashhash",
+                "angius",
+                "$6$rounds=5000$salt$hashhashhashhashhashhashhashhash",
+                "/dev/vda",
+            ),
+        );
+        assert!(matches!(
+            manager.start_install(&plan),
+            Err(AngiusError::Rejected(_))
+        ));
     }
 }
