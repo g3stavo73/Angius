@@ -1,0 +1,6 @@
+/target/
+*.raw
+*.qcow2
+*.iso
+*.log
+.qemu/
