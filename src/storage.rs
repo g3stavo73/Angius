@@ -2,8 +2,10 @@
 // Copyright 2026 Neko AI
 
 use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::config::{DiskFormat, DiskSpec, MIN_DISK_BYTES};
 use crate::error::StorageError;
@@ -79,29 +81,104 @@ impl StorageManager {
         let qemu_img = self.qemu_img.as_ref().ok_or_else(|| {
             StorageError::QemuImgMissing(DiskFormat::Qcow2.qemu_name().to_string())
         })?;
-        if path.exists() && overwrite {
-            fs::remove_file(path).map_err(|source| StorageError::Io {
-                path: path.into(),
-                source,
-            })?;
-        }
+        let (temporary, file) = create_temporary_file(path)?;
+        drop(file);
         let output = Command::new(qemu_img)
             .arg("create")
             .arg("-f")
             .arg("qcow2")
-            .arg(path)
+            .arg(&temporary)
             .arg(format!("{size_bytes}"))
-            .output()
-            .map_err(|source| StorageError::Io {
-                path: path.into(),
-                source,
-            })?;
+            .output();
+        let output = match output {
+            Ok(output) => output,
+            Err(source) => {
+                let _ = fs::remove_file(&temporary);
+                return Err(StorageError::Io {
+                    path: path.into(),
+                    source,
+                });
+            }
+        };
         if !output.status.success() {
+            let _ = fs::remove_file(&temporary);
             return Err(StorageError::QemuImgFailed(
                 String::from_utf8_lossy(&output.stderr).trim().to_string(),
             ));
         }
-        Ok(())
+        commit_temporary(&temporary, path, overwrite)
+    }
+}
+
+fn create_temporary_file(path: &Path) -> Result<(PathBuf, File), StorageError> {
+    static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stem = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "disk".to_string());
+    for _ in 0..100 {
+        let sequence = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".{stem}.angius-{}-{sequence}.tmp",
+            std::process::id()
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(source) => {
+                return Err(StorageError::Io {
+                    path: candidate,
+                    source,
+                })
+            }
+        }
+    }
+    Err(StorageError::Io {
+        path: path.into(),
+        source: io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not reserve a temporary disk path",
+        ),
+    })
+}
+
+fn commit_temporary(temporary: &Path, path: &Path, overwrite: bool) -> Result<(), StorageError> {
+    let result = if overwrite {
+        fs::rename(temporary, path)
+    } else {
+        // Linking is atomic and refuses to replace an existing destination,
+        // including one created after validation.
+        fs::hard_link(temporary, path)
+    };
+    match result {
+        Ok(()) => {
+            if !overwrite {
+                fs::remove_file(temporary).map_err(|source| StorageError::Io {
+                    path: temporary.into(),
+                    source,
+                })?;
+            }
+            Ok(())
+        }
+        Err(source) => {
+            let _ = fs::remove_file(temporary);
+            if source.kind() == io::ErrorKind::AlreadyExists {
+                Err(StorageError::AlreadyExists(path.into()))
+            } else {
+                Err(StorageError::Io {
+                    path: path.into(),
+                    source,
+                })
+            }
+        }
     }
 }
 
@@ -154,33 +231,24 @@ fn validate_disk_path(path: &Path, overwrite: bool) -> Result<(), StorageError> 
 }
 
 fn create_raw(path: &Path, size_bytes: u64, overwrite: bool) -> Result<(), StorageError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true);
-    if overwrite {
-        options.truncate(true);
-    } else {
-        options.create_new(true);
-    }
-    let file: File = options.open(path).map_err(|source| {
-        if source.kind() == std::io::ErrorKind::AlreadyExists {
-            StorageError::AlreadyExists(path.into())
-        } else {
-            StorageError::Io {
-                path: path.into(),
+    let (temporary, file) = create_temporary_file(path)?;
+    let result = (|| {
+        file.set_len(size_bytes)
+            .map_err(|source| StorageError::Io {
+                path: temporary.clone(),
                 source,
-            }
-        }
-    })?;
-    file.set_len(size_bytes)
-        .map_err(|source| StorageError::Io {
-            path: path.into(),
+            })?;
+        file.sync_all().map_err(|source| StorageError::Io {
+            path: temporary.clone(),
             source,
-        })?;
-    file.sync_all().map_err(|source| StorageError::Io {
-        path: path.into(),
-        source,
-    })?;
-    Ok(())
+        })
+    })();
+    drop(file);
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    commit_temporary(&temporary, path, overwrite)
 }
 
 pub fn find_in_path(program: &str) -> Option<PathBuf> {
@@ -245,6 +313,29 @@ mod tests {
             StorageManager::new(None).create_disk(&spec, false),
             Err(StorageError::AlreadyExists(_))
         ));
+    }
+
+    #[test]
+    fn overwrite_replaces_the_destination_atomically() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("guest.raw");
+        std::fs::write(&path, b"old").unwrap();
+        let spec = DiskSpec {
+            path: path.clone(),
+            size_bytes: MIN_DISK_BYTES,
+            format: DiskFormat::Raw,
+        };
+        StorageManager::new(None).create_disk(&spec, true).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), MIN_DISK_BYTES);
+        let temporary: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".angius-"))
+            .collect();
+        assert!(
+            temporary.is_empty(),
+            "temporary disk files must be cleaned up"
+        );
     }
 
     #[test]

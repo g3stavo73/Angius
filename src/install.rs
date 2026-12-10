@@ -337,7 +337,7 @@ fn serve(stream: &mut TcpStream, content: &str) -> std::io::Result<()> {
     };
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
     stream.flush()
@@ -422,15 +422,19 @@ fn validate_crypt_hash(field: &'static str, value: &str) -> std::result::Result<
 }
 
 fn validate_disk(value: &str) -> std::result::Result<(), ConfigError> {
-    if !value.starts_with("/dev/")
-        || value.len() > 64
-        || !value
+    let valid = value.starts_with("/dev/")
+        && value.len() <= 64
+        && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'))
-    {
+        && value
+            .split('/')
+            .skip(2)
+            .all(|component| !component.is_empty() && component != "." && component != "..");
+    if !valid {
         return Err(ConfigError::InvalidField {
             field: "preseed.disk",
-            reason: "must be a simple /dev/... device path".to_string(),
+            reason: "must be a simple /dev/... device path without traversal".to_string(),
         });
     }
     Ok(())
@@ -440,15 +444,20 @@ fn validate_absolute_path(
     field: &'static str,
     value: &str,
 ) -> std::result::Result<(), ConfigError> {
-    if !value.starts_with('/')
-        || value.len() > 256
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
-    {
+    let valid = value == "/"
+        || (value.starts_with('/')
+            && value.len() <= 256
+            && value.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.')
+            })
+            && value
+                .split('/')
+                .skip(1)
+                .all(|component| !component.is_empty() && component != "." && component != ".."));
+    if !valid {
         return Err(ConfigError::InvalidField {
             field,
-            reason: "must be a simple absolute path".to_string(),
+            reason: "must be a simple absolute path without traversal".to_string(),
         });
     }
     Ok(())
@@ -578,6 +587,25 @@ mod tests {
     }
 
     #[test]
+    fn disk_and_mirror_paths_reject_traversal() {
+        let mut value = preseed();
+        value.disk = "/dev/../etc/passwd".to_string();
+        assert!(value.validate().is_err());
+
+        let mut value = preseed();
+        value.disk = "/dev/".to_string();
+        assert!(value.validate().is_err());
+
+        let mut value = preseed();
+        value.mirror_directory = "/debian/../etc".to_string();
+        assert!(value.validate().is_err());
+
+        let mut value = preseed();
+        value.mirror_directory = "/".to_string();
+        assert!(value.validate().is_ok());
+    }
+
+    #[test]
     fn plan_round_trips_and_builds_cmdline() {
         let plan = DebianInstallPlan::new(
             "12",
@@ -606,6 +634,7 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("Cache-Control: no-store"));
         assert!(response.contains("hello preseed"));
 
         let mut stream = TcpStream::connect(format!("127.0.0.1:{}", server.port())).unwrap();
