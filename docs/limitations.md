@@ -7,7 +7,9 @@
   capacity reporting.
 - QEMU TCG detection and real Alpine Linux 3.22 ISO boot smoke test.
 - Raw disk creation; qcow2 creation when `qemu-img` is installed.
-- QMP status, graceful powerdown request and forced stop.
+- QMP status, pause/resume, graceful powerdown request and forced stop.
+- Loopback-only VNC display with a virtio GPU and USB input devices, verified
+  by an RFB banner exchange in the QEMU integration test.
 - Private QMP Unix socket; no TCP management listener.
 - Isolated networking by default; loopback-only user port forwards.
 - Guest checksum verification with SHA-256.
@@ -23,8 +25,9 @@
   implementation.
 - Physical GPU passthrough, CUDA/HIP/Vulkan/SYCL, device memory, storage
   backing in AvanT, remote memory and asynchronous queues are unavailable.
-- Tap networking, VNC/SPICE display, sessions, pause/resume, snapshots and
-  restore are not implemented.
+- Tap networking, SPICE display, sessions, snapshots and restore are not
+  implemented. VNC is loopback-only; there is no authentication layer beyond
+  the local bind and no remote display transport.
 - Guest image download, signature verification beyond SHA-256, and image update
   management are not implemented.
 - The unattended Debian installer path is verified only with Debian 12

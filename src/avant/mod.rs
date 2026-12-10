@@ -22,6 +22,7 @@ pub struct AvanTCapabilities {
     pub memory_available_bytes: u64,
     pub backend_count: u32,
     pub flags: u32,
+    pub physical_gpu_count: u32,
     pub capabilities_json: String,
     pub devices_json: String,
 }
@@ -159,6 +160,7 @@ impl Default for MockAvanTProvider {
                 memory_available_bytes: 6 * 1024 * 1024 * 1024,
                 backend_count: 1,
                 flags: 3,
+                physical_gpu_count: 0,
                 capabilities_json: r#"{"schema":"avant.capabilities/v1","mock":true}"#.to_string(),
                 devices_json: r#"{"schema":"avant.device/v1","mock":true}"#.to_string(),
             },

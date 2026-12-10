@@ -19,12 +19,14 @@ runs a Linux guest on top of AvanT-managed artificial resources and QEMU.
 - versioned `angius.machine/v1` configuration;
 - configurable `angius.guest/v1` Linux guest profiles;
 - an `AvanTProvider` boundary with a native C ABI provider and a mock provider;
-- QEMU detection, QMP control, TCG/KVM probing and explicit execution-mode
-  reporting;
+- QEMU detection, QMP control, TCG/KVM probing, explicit execution-mode
+  reporting, and pause/resume;
+- headless operation by default, or a loopback-only VNC display with a virtio
+  GPU and USB input devices;
 - raw and qcow2 virtual disk creation with no silent overwrite;
 - isolated-by-default networking and loopback-only port forwards;
 - validated machine lifecycle: define, validate, create, start, status, graceful
-  shutdown, forced stop and release;
+  shutdown, pause, resume, forced stop and release;
 - an unattended Debian installer path (`angius.install/v1`) with a generated
   preseed, loopback-only HTTP delivery, install-marker enforcement and a
   first-boot marker check before a machine is called verified;
@@ -54,7 +56,8 @@ Angius
   AvanT C ABI (libavant)  ->  artificial CPU, RAM, software GPU, capacity
         |
         v
-  QEMU + QMP              ->  real virtual machine, guest boot, devices
+  QEMU + QMP              ->  real virtual machine, guest boot, devices,
+                            loopback VNC display
 ```
 
 The integration is a native library boundary. Angius does not use Python

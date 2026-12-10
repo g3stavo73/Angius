@@ -28,6 +28,10 @@ fn native_avant_provider_validates_and_builds_ahr() {
     let capabilities = provider.capabilities().unwrap();
     assert!(capabilities.logical_cores > 0);
     assert!(capabilities.memory_total_bytes > 0);
+    assert_eq!(
+        capabilities.has_physical_gpu(),
+        capabilities.physical_gpu_count > 0
+    );
     assert!(capabilities
         .capabilities_json
         .contains("avant.capabilities/v1"));

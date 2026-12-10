@@ -36,6 +36,7 @@ impl NetworkManager {
             }),
             NetworkConfig::User { host_forwards } => {
                 let mut netdev = "user,id=net0".to_string();
+                let mut seen = std::collections::HashSet::new();
                 for forward in host_forwards {
                     if forward.host_port == 0 || forward.guest_port == 0 {
                         return Err(ConfigError::InvalidField {
@@ -53,6 +54,12 @@ impl NetworkManager {
                         PortProtocol::Tcp => "tcp",
                         PortProtocol::Udp => "udp",
                     };
+                    if !seen.insert((protocol, forward.host_port)) {
+                        return Err(ConfigError::InvalidField {
+                            field: "network.host_forwards",
+                            reason: format!("duplicate {protocol} host port {}", forward.host_port),
+                        });
+                    }
                     netdev.push_str(&format!(
                         ",hostfwd={protocol}:{}:{}-:{}",
                         forward.host_address, forward.host_port, forward.guest_port
@@ -104,6 +111,22 @@ mod tests {
         .unwrap();
         assert!(!plan.isolated);
         assert!(plan.netdev.unwrap().contains("127.0.0.1:2222-:22"));
+    }
+
+    #[test]
+    fn duplicate_host_port_is_rejected() {
+        let forward = PortForward {
+            host_address: "127.0.0.1".to_string(),
+            host_port: 2222,
+            guest_port: 22,
+            protocol: PortProtocol::Tcp,
+        };
+        assert!(matches!(
+            NetworkManager::plan(&NetworkConfig::User {
+                host_forwards: vec![forward.clone(), forward],
+            }),
+            Err(ConfigError::InvalidField { .. })
+        ));
     }
 
     #[test]

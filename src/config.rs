@@ -207,10 +207,29 @@ impl MachineConfig {
 
         crate::network::NetworkManager::validate(&self.network)?;
 
-        if !matches!(self.display, DisplayConfig::Headless) {
-            return Err(ConfigError::Unsupported(
-                "display and session backends are not implemented; use headless mode".to_string(),
-            ));
+        match &self.display {
+            DisplayConfig::Headless => {}
+            DisplayConfig::Vnc { bind, port } => {
+                if bind != "127.0.0.1" {
+                    return Err(ConfigError::Unsupported(
+                        "VNC must bind to 127.0.0.1; remote display exposure is not implemented"
+                            .to_string(),
+                    ));
+                }
+                if !(5900..=5999).contains(port) {
+                    return Err(ConfigError::InvalidField {
+                        field: "display.port",
+                        reason: "VNC port must be between 5900 and 5999".to_string(),
+                    });
+                }
+                if !self.gpu.enabled {
+                    return Err(ConfigError::InvalidField {
+                        field: "display",
+                        reason: "VNC requires gpu.enabled=true so the guest has a display adapter"
+                            .to_string(),
+                    });
+                }
+            }
         }
 
         match &self.firmware {
@@ -404,6 +423,16 @@ pub enum DisplayConfig {
     },
 }
 
+impl DisplayConfig {
+    /// QEMU names VNC displays by number; TCP port 5900+n maps to display n.
+    pub fn vnc_display_number(&self) -> Option<u16> {
+        match self {
+            Self::Vnc { port, .. } => port.checked_sub(5900),
+            Self::Headless => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendConfig {
@@ -504,7 +533,33 @@ mod tests {
     }
 
     #[test]
-    fn vnc_display_is_not_implemented() {
+    fn loopback_vnc_with_software_gpu_is_valid() {
+        let mut config = config();
+        config.gpu = GpuConfig::software(256 * 1024 * 1024);
+        config.display = DisplayConfig::Vnc {
+            bind: "127.0.0.1".to_string(),
+            port: 5905,
+        };
+        config.validate().unwrap();
+        assert_eq!(config.display.vnc_display_number(), Some(5));
+    }
+
+    #[test]
+    fn public_vnc_binding_is_rejected() {
+        let mut config = config();
+        config.gpu = GpuConfig::software(256 * 1024 * 1024);
+        config.display = DisplayConfig::Vnc {
+            bind: "0.0.0.0".to_string(),
+            port: 5900,
+        };
+        assert!(matches!(
+            config.validate(),
+            Err(ConfigError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn vnc_without_gpu_is_rejected() {
         let mut config = config();
         config.display = DisplayConfig::Vnc {
             bind: "127.0.0.1".to_string(),
@@ -512,7 +567,27 @@ mod tests {
         };
         assert!(matches!(
             config.validate(),
-            Err(ConfigError::Unsupported(_))
+            Err(ConfigError::InvalidField {
+                field: "display",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn vnc_port_outside_display_range_is_rejected() {
+        let mut config = config();
+        config.gpu = GpuConfig::software(256 * 1024 * 1024);
+        config.display = DisplayConfig::Vnc {
+            bind: "127.0.0.1".to_string(),
+            port: 6000,
+        };
+        assert!(matches!(
+            config.validate(),
+            Err(ConfigError::InvalidField {
+                field: "display.port",
+                ..
+            })
         ));
     }
 

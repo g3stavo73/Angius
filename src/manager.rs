@@ -27,6 +27,7 @@ pub enum MachineState {
     InstalledUnverified,
     InstalledVerified,
     Running,
+    Paused,
     ShuttingDown,
     Stopped,
     Failed,
@@ -44,6 +45,7 @@ impl MachineState {
             Self::InstalledUnverified => "installed_unverified",
             Self::InstalledVerified => "installed_verified",
             Self::Running => "running",
+            Self::Paused => "paused",
             Self::ShuttingDown => "shutting_down",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
@@ -296,6 +298,34 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
         }
     }
 
+    /// Suspend guest execution while keeping the QEMU process and its
+    /// allocated resources alive.
+    pub fn pause(&mut self) -> Result<()> {
+        self.require_state(&[MachineState::Running, MachineState::InstalledVerified])?;
+        let running = self
+            .running
+            .as_mut()
+            .ok_or_else(|| AngiusError::WrongState("no running backend".to_string()))?;
+        running.pause().map_err(AngiusError::Backend)?;
+        self.state = MachineState::Paused;
+        Ok(())
+    }
+
+    pub fn resume(&mut self) -> Result<()> {
+        self.require_state(&[MachineState::Paused])?;
+        let running = self
+            .running
+            .as_mut()
+            .ok_or_else(|| AngiusError::WrongState("no running backend".to_string()))?;
+        running.resume().map_err(AngiusError::Backend)?;
+        self.state = if self.install_verified {
+            MachineState::InstalledVerified
+        } else {
+            MachineState::Running
+        };
+        Ok(())
+    }
+
     /// Start a Debian netboot installer. The caller must have created the disk
     /// first. The preseed server is kept alive for the whole installation.
     pub fn start_install(&mut self, plan: &DebianInstallPlan) -> Result<()> {
@@ -370,6 +400,17 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
                 }
             };
             match status {
+                Ok(MachineRuntimeStatus::InternalError) => {
+                    if let Some(running) = self.running.as_mut() {
+                        let _ = running.stop();
+                    }
+                    self.running = None;
+                    self.preseed_server = None;
+                    self.state = MachineState::Failed;
+                    return Err(AngiusError::Rejected(
+                        "the installer entered an internal QEMU error before finishing".to_string(),
+                    ));
+                }
                 Ok(_) => {}
                 Err(BackendError::Exited(exit_status)) => {
                     self.running = None;
@@ -457,7 +498,40 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
                     boot_marker_observed: true,
                 });
             }
+            match self.running.as_mut().map(|running| running.status()) {
+                Some(Ok(MachineRuntimeStatus::InternalError)) => {
+                    if let Some(running) = self.running.as_mut() {
+                        let _ = running.stop();
+                    }
+                    self.running = None;
+                    self.state = MachineState::Failed;
+                    return Err(AngiusError::Rejected(
+                        "the installed guest entered an internal QEMU error before the boot marker"
+                            .to_string(),
+                    ));
+                }
+                Some(Err(BackendError::Exited(exit_status))) => {
+                    self.running = None;
+                    self.state = MachineState::Failed;
+                    return Err(AngiusError::Rejected(format!(
+                        "the installed guest exited with {exit_status:?} before writing the boot marker '{marker}' to {}",
+                        serial_log.display()
+                    )));
+                }
+                Some(Err(BackendError::Io(_))) | Some(Err(BackendError::Qmp(_))) => {}
+                Some(Err(error)) => {
+                    self.running = None;
+                    self.state = MachineState::Failed;
+                    return Err(AngiusError::Backend(error));
+                }
+                Some(Ok(_)) | None => {}
+            }
             if std::time::Instant::now() >= deadline {
+                if let Some(running) = self.running.as_mut() {
+                    let _ = running.stop();
+                }
+                self.running = None;
+                self.state = MachineState::Failed;
                 return Err(AngiusError::Backend(BackendError::Timeout(format!(
                     "guest did not write the boot marker '{marker}' to {}",
                     serial_log.display()
@@ -480,6 +554,17 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
             },
             None => None,
         };
+        match runtime_status {
+            Some(MachineRuntimeStatus::Paused) => self.state = MachineState::Paused,
+            Some(MachineRuntimeStatus::Running) if self.state == MachineState::Paused => {
+                self.state = if self.install_verified {
+                    MachineState::InstalledVerified
+                } else {
+                    MachineState::Running
+                };
+            }
+            _ => {}
+        }
         if matches!(
             runtime_status,
             Some(MachineRuntimeStatus::Shutdown | MachineRuntimeStatus::InternalError)
@@ -518,7 +603,12 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
     }
 
     pub fn shutdown(&mut self, timeout: Duration) -> Result<()> {
-        self.require_state(&[MachineState::Running, MachineState::InstalledVerified])?;
+        self.require_state(&[
+            MachineState::Running,
+            MachineState::Paused,
+            MachineState::InstalledVerified,
+            MachineState::ShuttingDown,
+        ])?;
         self.state = MachineState::ShuttingDown;
         let running = self
             .running
@@ -540,6 +630,7 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
     pub fn stop(&mut self) -> Result<()> {
         self.require_state(&[
             MachineState::Running,
+            MachineState::Paused,
             MachineState::ShuttingDown,
             MachineState::Installing,
             MachineState::InstalledUnverified,
@@ -558,6 +649,7 @@ impl<P: AvanTProvider, B: MachineBackend> MachineManager<P, B> {
         if matches!(
             self.state,
             MachineState::Running
+                | MachineState::Paused
                 | MachineState::ShuttingDown
                 | MachineState::Installing
                 | MachineState::InstalledUnverified
@@ -662,6 +754,7 @@ mod tests {
 
     struct MockRunning {
         stopped: bool,
+        paused: bool,
         exited: bool,
         mode: ExecutionMode,
     }
@@ -679,9 +772,19 @@ mod tests {
             }
             Ok(if self.stopped {
                 MachineRuntimeStatus::Shutdown
+            } else if self.paused {
+                MachineRuntimeStatus::Paused
             } else {
                 MachineRuntimeStatus::Running
             })
+        }
+        fn pause(&mut self) -> std::result::Result<(), BackendError> {
+            self.paused = true;
+            Ok(())
+        }
+        fn resume(&mut self) -> std::result::Result<(), BackendError> {
+            self.paused = false;
+            Ok(())
         }
         fn shutdown(&mut self, _timeout: Duration) -> std::result::Result<(), BackendError> {
             self.stopped = true;
@@ -727,6 +830,7 @@ mod tests {
             self.started.borrow_mut().push(request);
             Ok(MockRunning {
                 stopped: false,
+                paused: false,
                 exited: install,
                 mode: ExecutionMode::Tcg,
             })
@@ -828,6 +932,35 @@ mod tests {
         assert_eq!(manager.state(), MachineState::Stopped);
         manager.release().unwrap();
         assert_eq!(manager.state(), MachineState::Released);
+    }
+
+    #[test]
+    fn pause_and_resume_keep_the_machine_alive() {
+        let (_directory, mut manager, started) = setup();
+        manager.validate().unwrap();
+        manager.create().unwrap();
+        manager.start().unwrap();
+        manager.pause().unwrap();
+        assert_eq!(manager.state(), MachineState::Paused);
+        assert_eq!(
+            manager.status().unwrap().runtime_status,
+            Some(MachineRuntimeStatus::Paused)
+        );
+        assert_eq!(started.borrow().len(), 1);
+        manager.resume().unwrap();
+        assert_eq!(manager.state(), MachineState::Running);
+        assert_eq!(
+            manager.status().unwrap().runtime_status,
+            Some(MachineRuntimeStatus::Running)
+        );
+        assert_eq!(started.borrow().len(), 1);
+        manager.stop().unwrap();
+    }
+
+    #[test]
+    fn resume_requires_a_paused_machine() {
+        let (_directory, mut manager, _) = setup();
+        assert!(matches!(manager.resume(), Err(AngiusError::WrongState(_))));
     }
 
     #[test]
