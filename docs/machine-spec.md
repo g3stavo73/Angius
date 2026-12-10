@@ -84,8 +84,9 @@ with `serde` and validated before a disk is created or QEMU is started.
 - Machine id must be safe for paths and QEMU names.
 - At least one vCPU; maximum 256.
 - Guest RAM at least 64 MiB and aligned.
-- Disk at least 64 MiB; root directory, empty paths, comma-containing paths,
-  symlink destinations and device/special files are rejected.
+- Disk at least 64 MiB; root directory, empty paths and comma-containing paths
+  are rejected. Disk creation additionally rejects symlink destinations and
+  device/special files.
 - Physical GPU and tap networking are explicit unsupported errors.
 - Display modes other than headless are unsupported.
 - UEFI paths must be non-empty; the QEMU backend additionally requires the files
