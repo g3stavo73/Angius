@@ -113,6 +113,10 @@ pub trait RunningMachine {
     fn pid(&self) -> Option<u32>;
     fn execution_mode(&self) -> ExecutionMode;
     fn status(&mut self) -> Result<MachineRuntimeStatus, BackendError>;
+    /// Suspends guest execution without releasing its resources.
+    fn pause(&mut self) -> Result<(), BackendError>;
+    /// Resumes a paused guest.
+    fn resume(&mut self) -> Result<(), BackendError>;
     fn shutdown(&mut self, timeout: Duration) -> Result<(), BackendError>;
     fn stop(&mut self) -> Result<(), BackendError>;
 }

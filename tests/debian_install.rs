@@ -21,21 +21,12 @@ fn env_path(name: &str) -> Option<PathBuf> {
 }
 
 #[test]
+#[ignore = "requires Debian netboot artifacts, AVANT_CAPI_LIB_DIR or AVANT_LIBRARY_PATH, and QEMU"]
 fn debian_installs_and_boots_when_artifacts_are_configured() {
-    let Some(kernel) = env_path("ANGIUS_TEST_DEBIAN_KERNEL") else {
-        eprintln!("skipping Debian install test: set ANGIUS_TEST_DEBIAN_KERNEL");
-        return;
-    };
-    let Some(initrd) = env_path("ANGIUS_TEST_DEBIAN_INITRD") else {
-        eprintln!("skipping Debian install test: set ANGIUS_TEST_DEBIAN_INITRD");
-        return;
-    };
-    if std::env::var_os("AVANT_CAPI_LIB_DIR").is_none()
-        && std::env::var_os("AVANT_LIBRARY_PATH").is_none()
-    {
-        eprintln!("skipping Debian install test: set AVANT_CAPI_LIB_DIR or AVANT_LIBRARY_PATH");
-        return;
-    }
+    let kernel = env_path("ANGIUS_TEST_DEBIAN_KERNEL")
+        .expect("ANGIUS_TEST_DEBIAN_KERNEL must point at a Debian netboot kernel");
+    let initrd = env_path("ANGIUS_TEST_DEBIAN_INITRD")
+        .expect("ANGIUS_TEST_DEBIAN_INITRD must point at a Debian netboot initrd");
     let password_hash = std::env::var("ANGIUS_TEST_DEBIAN_PASSWORD_HASH")
         .expect("ANGIUS_TEST_DEBIAN_PASSWORD_HASH must be a crypt(3) hash");
     let directory = tempfile::tempdir().unwrap();

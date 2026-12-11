@@ -74,7 +74,7 @@ with `serde` and validated before a disk is created or QEMU is started.
 | `gpu` | `none` or `software`; physical passthrough is rejected |
 | `storage.disk` | Dedicated host path, size and `raw`/`qcow2` format |
 | `network` | `disabled`, loopback-only `user` forwards, or rejected `tap` |
-| `display` | `headless` only; VNC is defined but rejected |
+| `display` | `headless` or loopback-only `vnc`; VNC requires a software GPU |
 | `firmware` | BIOS or UEFI code/vars paths |
 | `backend` | QEMU and `auto`/`tcg`/`kvm` execution preference |
 
@@ -88,7 +88,8 @@ with `serde` and validated before a disk is created or QEMU is started.
   are rejected. Disk creation additionally rejects symlink destinations and
   device/special files.
 - Physical GPU and tap networking are explicit unsupported errors.
-- Display modes other than headless are unsupported.
+- VNC must bind to `127.0.0.1`, use a port in 5900-5999 and enable the
+  software GPU.
 - UEFI paths must be non-empty; the QEMU backend additionally requires the files
   to exist.
 - The guest architecture must match the machine architecture.

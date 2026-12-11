@@ -16,7 +16,7 @@ use super::{
     BackendCapabilities, ExecutionMode, InstallBoot, MachineBackend, MachineRuntimeStatus,
     RunningMachine, StartRequest,
 };
-use crate::config::{FirmwareConfig, GuestArch, MachineConfig, MemoryBacking};
+use crate::config::{DisplayConfig, FirmwareConfig, GuestArch, MachineConfig, MemoryBacking};
 use crate::error::BackendError;
 
 const QMP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -68,7 +68,8 @@ impl QemuBackend {
         push(&mut args, "-no-user-config");
         push(&mut args, "-nodefaults");
         push(&mut args, "-no-reboot");
-        push_pair(&mut args, "-display", "none");
+        add_display(&mut args, &request.config)?;
+        add_gpu(&mut args, &request.config);
         push_pair(&mut args, "-monitor", "none");
         push_pair(
             &mut args,
@@ -381,6 +382,26 @@ impl RunningMachine for QemuRunningMachine {
         })
     }
 
+    fn pause(&mut self) -> Result<(), BackendError> {
+        if self.stopped {
+            return Err(BackendError::Qmp(
+                "cannot pause a stopped machine".to_string(),
+            ));
+        }
+        self.qmp()?.command("stop", None)?;
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<(), BackendError> {
+        if self.stopped {
+            return Err(BackendError::Qmp(
+                "cannot resume a stopped machine".to_string(),
+            ));
+        }
+        self.qmp()?.command("cont", None)?;
+        Ok(())
+    }
+
     fn shutdown(&mut self, timeout: Duration) -> Result<(), BackendError> {
         if self.stopped {
             return Ok(());
@@ -496,6 +517,35 @@ fn push(args: &mut Vec<OsString>, value: impl Into<OsString>) {
 fn push_pair(args: &mut Vec<OsString>, flag: impl Into<OsString>, value: impl Into<OsString>) {
     push(args, flag);
     push(args, value);
+}
+
+fn add_display(args: &mut Vec<OsString>, config: &MachineConfig) -> Result<(), BackendError> {
+    match &config.display {
+        DisplayConfig::Headless => push_pair(args, "-display", "none"),
+        DisplayConfig::Vnc { bind, .. } => {
+            let display = config.display.vnc_display_number().ok_or_else(|| {
+                BackendError::InvalidConfiguration(
+                    "VNC display port has no QEMU display number".to_string(),
+                )
+            })?;
+            push_pair(args, "-display", format!("vnc={bind}:{display}"));
+            push_pair(args, "-device", "qemu-xhci");
+            push_pair(args, "-device", "usb-kbd");
+            push_pair(args, "-device", "usb-tablet");
+        }
+    }
+    Ok(())
+}
+
+fn add_gpu(args: &mut Vec<OsString>, config: &MachineConfig) {
+    if !config.gpu.enabled {
+        return;
+    }
+    let device = match config.guest_architecture {
+        GuestArch::X86_64 => "virtio-vga",
+        GuestArch::Aarch64 => "virtio-gpu-pci",
+    };
+    push_pair(args, "-device", device);
 }
 
 fn add_disk(args: &mut Vec<OsString>, disk: &Path, config: &MachineConfig) {
@@ -764,6 +814,40 @@ mod tests {
             QemuBackend::new("/definitely/not/qemu").probe(GuestArch::X86_64),
             Err(BackendError::Unavailable(_))
         ));
+    }
+
+    #[test]
+    fn vnc_adds_loopback_display_gpu_and_input_devices() {
+        let mut request = request();
+        request.config.gpu = GpuConfig::software(256 * 1024 * 1024);
+        request.config.display = DisplayConfig::Vnc {
+            bind: "127.0.0.1".to_string(),
+            port: 5905,
+        };
+        let spec = QemuBackend::discover()
+            .command_for(&request, &capabilities())
+            .unwrap();
+        let args = spec.arg_strings();
+        assert!(args.iter().any(|arg| arg == "vnc=127.0.0.1:5"));
+        assert!(!args
+            .windows(2)
+            .any(|pair| pair[0] == "-display" && pair[1] == "none"));
+        assert!(args.iter().any(|arg| arg == "virtio-vga"));
+        assert!(args.iter().any(|arg| arg == "qemu-xhci"));
+        assert!(args.iter().any(|arg| arg == "usb-kbd"));
+        assert!(args.iter().any(|arg| arg == "usb-tablet"));
+    }
+
+    #[test]
+    fn enabled_gpu_adds_a_virtio_display_adapter_in_headless_mode() {
+        let mut request = request();
+        request.config.gpu = GpuConfig::software(256 * 1024 * 1024);
+        let spec = QemuBackend::discover()
+            .command_for(&request, &capabilities())
+            .unwrap();
+        let args = spec.arg_strings();
+        assert!(args.iter().any(|arg| arg == "virtio-vga"));
+        assert!(args.iter().any(|arg| arg == "none"));
     }
 
     #[test]

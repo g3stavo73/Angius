@@ -2,7 +2,7 @@
 
 ## Contract
 
-AvanT 0.4.0 exports C ABI version 1 from `include/avant/capi/avant.h`. Angius
+AvanT 0.5.0 exports C ABI version 1 from `include/avant/capi/avant.h`. Angius
 loads `libavant.so` (or the platform equivalent) at runtime with `libloading`.
 It does not use Python, the former AvanT CLI or shell parsing.
 
@@ -38,6 +38,11 @@ If the library is present but a symbol is missing, Angius returns a load error.
 If no candidate exists, it returns `AvanTError::LibraryNotFound` with the search
 list. A runtime loader path may also be needed for `libavant`'s own C++ runtime
 dependencies.
+
+On Android, `load(None)` has no candidate for the app native library directory.
+Pass an explicit path from `ApplicationInfo.nativeLibraryDir`, or load
+`libavant.so` through a JNI wrapper, and package `libc++_shared.so` beside it.
+See [android-feasibility.md](android-feasibility.md).
 
 ## Provider trait
 

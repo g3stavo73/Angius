@@ -10,13 +10,8 @@ use angius::error::AvanTError;
 use std::path::Path;
 
 #[test]
+#[ignore = "requires AVANT_CAPI_LIB_DIR or AVANT_LIBRARY_PATH and a built AvanT C ABI"]
 fn native_avant_provider_validates_and_builds_ahr() {
-    let configured = std::env::var_os("AVANT_CAPI_LIB_DIR").is_some()
-        || std::env::var_os("AVANT_LIBRARY_PATH").is_some();
-    if !configured {
-        eprintln!("skipping native AvanT test: set AVANT_CAPI_LIB_DIR or AVANT_LIBRARY_PATH");
-        return;
-    }
     let provider = NativeAvanTProvider::load(None).expect("load native AvanT provider");
     assert_eq!(provider.abi_version().unwrap(), EXPECTED_ABI_VERSION);
     assert!(!provider.version_string().is_empty());
@@ -28,6 +23,10 @@ fn native_avant_provider_validates_and_builds_ahr() {
     let capabilities = provider.capabilities().unwrap();
     assert!(capabilities.logical_cores > 0);
     assert!(capabilities.memory_total_bytes > 0);
+    assert_eq!(
+        capabilities.has_physical_gpu(),
+        capabilities.physical_gpu_count > 0
+    );
     assert!(capabilities
         .capabilities_json
         .contains("avant.capabilities/v1"));
@@ -62,15 +61,8 @@ fn native_avant_provider_validates_and_builds_ahr() {
 }
 
 #[test]
+#[ignore = "requires AVANT_CAPI_LIB_DIR or AVANT_LIBRARY_PATH and a built AvanT C ABI"]
 fn native_avant_provider_accepts_a_software_gpu() {
-    let configured = std::env::var_os("AVANT_CAPI_LIB_DIR").is_some()
-        || std::env::var_os("AVANT_LIBRARY_PATH").is_some();
-    if !configured {
-        eprintln!(
-            "skipping native software-GPU test: set AVANT_CAPI_LIB_DIR or AVANT_LIBRARY_PATH"
-        );
-        return;
-    }
     let provider = NativeAvanTProvider::load(None).expect("load native AvanT provider");
     let directory = tempfile::tempdir().unwrap();
     let iso = directory.path().join("test.iso");

@@ -30,29 +30,16 @@ fn wait_for_boot(path: &Path, timeout: Duration) -> bool {
 }
 
 #[test]
+#[ignore = "requires ANGIUS_TEST_ISO, its SHA-256, a built AvanT C ABI, and QEMU"]
 fn qemu_boots_a_real_linux_guest_when_configured() {
-    let Some(iso) = std::env::var_os("ANGIUS_TEST_ISO") else {
-        eprintln!("skipping QEMU boot test: set ANGIUS_TEST_ISO");
-        return;
-    };
-    let Some(checksum) = std::env::var("ANGIUS_TEST_ISO_SHA256").ok() else {
-        eprintln!("skipping QEMU boot test: set ANGIUS_TEST_ISO_SHA256");
-        return;
-    };
-    if std::env::var_os("AVANT_CAPI_LIB_DIR").is_none()
-        && std::env::var_os("AVANT_LIBRARY_PATH").is_none()
-    {
-        eprintln!("skipping QEMU boot test: set AVANT_CAPI_LIB_DIR or AVANT_LIBRARY_PATH");
-        return;
-    }
+    let iso = std::env::var_os("ANGIUS_TEST_ISO")
+        .expect("ANGIUS_TEST_ISO must point at a bootable Linux ISO");
+    let checksum = std::env::var("ANGIUS_TEST_ISO_SHA256")
+        .expect("ANGIUS_TEST_ISO_SHA256 must contain the ISO checksum");
     let backend = QemuBackend::discover();
-    let capabilities = match backend.probe(GuestArch::X86_64) {
-        Ok(capabilities) => capabilities,
-        Err(error) => {
-            eprintln!("skipping QEMU boot test: {error}");
-            return;
-        }
-    };
+    let capabilities = backend
+        .probe(GuestArch::X86_64)
+        .expect("QEMU must be installed for the real boot test");
     eprintln!(
         "QEMU {}; modes: {:?}; notes: {:?}",
         capabilities.version, capabilities.supported_modes, capabilities.notes

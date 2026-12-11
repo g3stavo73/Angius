@@ -117,8 +117,9 @@ The QEMU backend uses:
 - a virtio block disk;
 - ISO, disk or kernel/initrd boot;
 - optional UEFI pflash;
-- QMP on a private Unix socket;
-- headless display with a serial log.
+- QMP on a private Unix socket, including pause/resume;
+- headless display with a serial log, or a loopback-only VNC display with a
+  virtio GPU when configured.
 
 ## 6. Management and security
 

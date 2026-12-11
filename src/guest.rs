@@ -308,10 +308,9 @@ impl GuestManager {
                         "virtio networking".to_string(),
                     ));
                 }
-                RequiredDevice::VirtioGpu => {
+                RequiredDevice::VirtioGpu if !machine.gpu.enabled => {
                     return Err(GuestError::MissingRequirement(
-                        "a guest virtio-gpu display device; display/session support is not implemented"
-                            .to_string(),
+                        "a guest virtio-gpu display device; enable gpu.enabled".to_string(),
                     ));
                 }
                 _ => {}

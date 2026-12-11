@@ -56,6 +56,7 @@ struct AvantCapabilities {
     memory_available_bytes: u64,
     backend_count: u32,
     flags: u32,
+    physical_gpu_count: u32,
 }
 
 impl AvantCapabilities {
@@ -70,6 +71,7 @@ impl AvantCapabilities {
             memory_available_bytes: 0,
             backend_count: 0,
             flags: 0,
+            physical_gpu_count: 0,
         }
     }
 }
@@ -354,6 +356,7 @@ impl AvanTProvider for NativeAvanTProvider {
             memory_available_bytes: raw.memory_available_bytes,
             backend_count: raw.backend_count,
             flags: raw.flags,
+            physical_gpu_count: raw.physical_gpu_count,
             capabilities_json,
             devices_json,
         })

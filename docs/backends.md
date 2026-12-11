@@ -66,6 +66,7 @@ and loopback-only `hostfwd` entries. The QMP socket is a Unix socket inside a
 `QmpClient` performs the QMP greeting, sends `qmp_capabilities`, and supports:
 
 - `query-status` for machine status;
+- `stop` and `cont` for pause/resume;
 - `system_powerdown` for graceful shutdown;
 - `quit` for forced stop.
 
@@ -74,10 +75,11 @@ timeouts produce typed `BackendError` values.
 
 ## Display and sessions
 
-The first milestone is headless. The serial console is written to
-`runtime/serial.log`, which is the initial session integration point.
-`DisplayConfig::Vnc` is represented in the versioned model but validation
-rejects it until a secure display/session implementation exists.
+The serial console is written to `runtime/serial.log` and remains the
+non-graphical session integration point. `DisplayConfig::Vnc` adds a
+loopback-only QEMU VNC server, a virtio-vga or virtio-gpu-pci adapter and USB
+keyboard/tablet input. It is not a remote display product: the bind address must
+be `127.0.0.1` and the port must be in the 5900-5999 display range.
 
 ## Unsupported backends
 

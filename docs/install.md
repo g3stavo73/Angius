@@ -104,14 +104,11 @@ Unit tests verify preseed rendering, injection rejection, JSON round-tripping,
 kernel command-line construction, HTTP delivery and the manager state machine
 with a mock backend.
 
-A real Debian 12 (bookworm) installation was completed on Linux x86_64 with QEMU
-TCG, the official Debian netboot kernel and initrd, and `deb.debian.org` as the
-archive. The run installed onto an 8 GiB virtio disk, wrote the install marker,
-rebooted from the installed disk, wrote the first-boot marker and reached
-`installed_verified`. The opt-in test is
-`tests/debian_install.rs`; see [testing.md](testing.md).
+A real Debian installation was not executed in this audit. The path is
+implemented for Debian 12 (bookworm) x86_64 with the official netboot kernel and
+initrd, an 8 GiB virtio disk and a caller-supplied crypt(3) password hash. The
+opt-in test is `tests/debian_install.rs`; it must complete with those inputs
+before anyone claims `installed_verified`. See [testing.md](testing.md).
 
-The installation did not use KVM or a graphical desktop task. The test disables
-installer task selection and installs only `openssh-server` in addition to the
-base system. Different Debian versions, mirrors, architectures or package sets
-are not claimed as verified.
+KVM and a graphical desktop task are not exercised. Different Debian versions,
+mirrors, architectures or package sets are not claimed as verified.
