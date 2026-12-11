@@ -2,7 +2,7 @@
 
 ## Contract
 
-AvanT 0.4.0 exports C ABI version 1 from `include/avant/capi/avant.h`. Angius
+AvanT 0.5.0 exports C ABI version 1 from `include/avant/capi/avant.h`. Angius
 loads `libavant.so` (or the platform equivalent) at runtime with `libloading`.
 It does not use Python, the former AvanT CLI or shell parsing.
 

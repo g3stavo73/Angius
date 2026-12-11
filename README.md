@@ -14,7 +14,7 @@ runs a Linux guest on top of AvanT-managed artificial resources and QEMU.
 
 ## Status
 
-**0.1.0 foundation.** This repository contains a working first vertical slice:
+**0.2.0 foundation and performance evidence.** This repository contains a working first vertical slice:
 
 - versioned `angius.machine/v1` configuration;
 - configurable `angius.guest/v1` Linux guest profiles;
@@ -79,7 +79,7 @@ trait keeps the rest of Angius independent of FFI details.
   - `qemu-system-x86_64` for x86_64 guests;
   - `qemu-system-aarch64` for aarch64 guests.
 - `qemu-img` for qcow2 disks. Raw disks work without it.
-- AvanT 0.4.0 or a compatible C ABI version 1 library.
+- AvanT 0.5.0 or a compatible C ABI version 1 library.
 
 KVM is optional. If `/dev/kvm` is available and the guest architecture matches
 the host, `execution = "auto"` prefers KVM. Otherwise Angius uses QEMU TCG
@@ -168,6 +168,7 @@ The machine configuration and guest profile are documented in
 - [Performance evidence](docs/performance.md)
 - [Security and limitations](docs/limitations.md)
 - [Testing](docs/testing.md)
+- [Changelog](CHANGELOG.md)
 
 ## Non-goals
 

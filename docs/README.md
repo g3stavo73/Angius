@@ -11,3 +11,4 @@
 - [Performance evidence](performance.md)
 - [Security and limitations](limitations.md)
 - [Testing](testing.md)
+- [Changelog](../CHANGELOG.md)
