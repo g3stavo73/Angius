@@ -39,6 +39,11 @@ If no candidate exists, it returns `AvanTError::LibraryNotFound` with the search
 list. A runtime loader path may also be needed for `libavant`'s own C++ runtime
 dependencies.
 
+On Android, `load(None)` has no candidate for the app native library directory.
+Pass an explicit path from `ApplicationInfo.nativeLibraryDir`, or load
+`libavant.so` through a JNI wrapper, and package `libc++_shared.so` beside it.
+See [android-feasibility.md](android-feasibility.md).
+
 ## Provider trait
 
 ```rust
