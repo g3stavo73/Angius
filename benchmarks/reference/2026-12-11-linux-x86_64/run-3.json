@@ -1,0 +1,36 @@
+{
+  "backend": "qemu",
+  "boot_marker": "Welcome to Alpine Linux 3.22",
+  "boot_marker_observed": true,
+  "configuration": {
+    "disk_bytes": 536870912,
+    "disk_format": "raw",
+    "display": "headless",
+    "execution": "tcg",
+    "firmware": "bios",
+    "memory_bytes": 536870912,
+    "network": "disabled",
+    "vcpus": 2
+  },
+  "execution_mode": "tcg",
+  "guest": "Alpine Linux 3.22.2 x86_64",
+  "host": {
+    "architecture": "x86_64",
+    "cpu_model": "AMD EPYC 9B14",
+    "logical_cores": 4,
+    "os": "linux"
+  },
+  "qemu_version": "QEMU emulator version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+  "schema": "angius.performance/v1",
+  "serial_log": "/tmp/.tmps1Ge6Y/runtime/serial.log",
+  "timings": {
+    "boot_to_marker_ms": 16514,
+    "create_us": 1888,
+    "provider_load_us": 1091,
+    "shutdown_ms": 5059,
+    "start_us": 190316,
+    "status_us": 287,
+    "validate_us": 54735
+  },
+  "workload": "alpine-3.22.2-cold-boot"
+}

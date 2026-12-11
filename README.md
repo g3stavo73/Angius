@@ -34,13 +34,16 @@ runs a Linux guest on top of AvanT-managed artificial resources and QEMU.
   construction, installer planning, preseed injection rejection and backend
   errors;
 - a real guest boot smoke test using an official Alpine Linux ISO when
-  `ANGIUS_TEST_ISO` and its SHA-256 are supplied.
+  `ANGIUS_TEST_ISO` and its SHA-256 are supplied;
+- a reproducible guest-boot reference baseline (`angius.performance/v1`) with
+  raw reports, named host, QEMU version and run count.
 
 The QEMU backend has been exercised on Linux x86_64 with QEMU TCG and a real
-Alpine Linux 3.22 guest boot. An unattended Debian 12 (bookworm) installation
-was also completed end to end, including a first boot from the installed disk.
-KVM was not available on that host. Arch Linux remains an implemented guest
-profile that has not been booted in that environment. See
+Alpine Linux 3.22 guest boot. The unattended Debian installer path is implemented
+but was not executed in this audit; it requires Debian netboot artifacts, a
+crypt(3) password hash and an explicit opt-in test run. KVM was not available on
+that host. Arch Linux remains an implemented guest profile that has not been
+booted in that environment. See
 [docs/limitations.md](docs/limitations.md).
 
 ## Relationship to AvanT
@@ -68,6 +71,10 @@ trait keeps the rest of Angius independent of FFI details.
 
 - Linux x86_64 or Linux aarch64 host.
 - Stable Rust and Cargo (edition 2021, Rust 1.85 or newer).
+- Android is not a supported host. The arm64 Android cross-build and the
+  QEMU/KVM/AvanT blockers are recorded in
+  [docs/android-feasibility.md](docs/android-feasibility.md); no Android app or
+  guest boot is implemented.
 - QEMU system emulation for the guest architecture:
   - `qemu-system-x86_64` for x86_64 guests;
   - `qemu-system-aarch64` for aarch64 guests.
@@ -95,10 +102,10 @@ cargo build
 cargo test
 ```
 
-The native AvanT integration test runs when the library is discoverable:
+The native AvanT integration test is opt-in and ignored by default:
 
 ```bash
-AVANT_CAPI_LIB_DIR="$PWD/../AvanT-framework/build/dev" cargo test --test avante_native
+AVANT_CAPI_LIB_DIR="$PWD/../AvanT-framework/build/dev" cargo test --test avante_native -- --ignored
 ```
 
 The real QEMU boot test is opt-in and requires an official Linux ISO plus its
@@ -108,11 +115,12 @@ published SHA-256 checksum:
 AVANT_CAPI_LIB_DIR="$PWD/../AvanT-framework/build/dev" \
 ANGIUS_TEST_ISO=/path/to/alpine-virt-3.22.2-x86_64.iso \
 ANGIUS_TEST_ISO_SHA256=b6c45d69829b1b0416ada798353805099d57b8bef9093b85a8319fe5373595d5 \
-cargo test --test qemu_boot -- --nocapture
+cargo test --test qemu_boot -- --ignored --nocapture
 ```
 
-Without those variables the integration tests print a skip message and do not
-claim a boot. See [docs/testing.md](docs/testing.md).
+`cargo test` does not run ignored integration tests. An explicitly enabled
+test fails when its prerequisites are missing; it does not report a pass
+without exercising the real backend. See [docs/testing.md](docs/testing.md).
 
 ## Library use
 
@@ -156,6 +164,8 @@ The machine configuration and guest profile are documented in
 - [Operating system ecosystem research and integration study](docs/operating-system-ecosystem-study.md)
 - [Execution backends and QEMU](docs/backends.md)
 - [AvanT C ABI integration](docs/avant-integration.md)
+- [Android host feasibility](docs/android-feasibility.md)
+- [Performance evidence](docs/performance.md)
 - [Security and limitations](docs/limitations.md)
 - [Testing](docs/testing.md)
 
