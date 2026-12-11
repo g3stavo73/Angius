@@ -68,19 +68,13 @@ fn machine_config(disk: &Path, port: u16) -> MachineConfig {
 }
 
 #[test]
+#[ignore = "requires QEMU and a loopback VNC-capable build"]
 fn qemu_serves_a_loopback_vnc_display() {
     let backend = QemuBackend::discover();
-    let capabilities = match backend.probe(GuestArch::X86_64) {
-        Ok(capabilities) => capabilities,
-        Err(error) => {
-            eprintln!("skipping VNC test: QEMU is unavailable: {error}");
-            return;
-        }
-    };
-    let Some(port) = free_vnc_port() else {
-        eprintln!("skipping VNC test: no free VNC port in 5900..5999");
-        return;
-    };
+    let capabilities = backend
+        .probe(GuestArch::X86_64)
+        .expect("QEMU must be installed for the VNC test");
+    let port = free_vnc_port().expect("a free VNC port in 5900..5999 must exist");
     let directory = tempfile::tempdir().unwrap();
     let disk = directory.path().join("guest.raw");
     std::fs::write(&disk, []).unwrap();

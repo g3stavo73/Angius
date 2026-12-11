@@ -114,12 +114,13 @@ as authoritative sources.
 | Official source repositories | `debootstrap`, Debian Installer components, `arch-install-scripts`, `archinstall`, `archiso`, `virtio-win` |
 | Angius source inspection | Current capabilities and the exact gaps that must be closed |
 | Kernel, systemd and QEMU documentation | Initramfs/rootfs handoff, TPM, accelerators, and virtual-machine boot semantics |
-| Not executed | No live Debian, Arch, Windows, or macOS installation was run; QEMU, swtpm, and macOS hardware were not available in this environment |
+| Not executed | No live Debian, Arch, Windows, or macOS installation was run; QEMU, swtpm, and macOS hardware were not available when this study was written |
 
 The last row matters. Nothing in this document should be read as a claim that a
-particular installer path has already booted on this host. The existing Angius
-tests pass, but the QEMU boot test skips unless `ANGIUS_TEST_ISO`,
-`ANGIUS_TEST_ISO_SHA256`, and an AvanT library path are supplied.
+particular installer path has already booted on this host. The default Angius
+unit tests do not require QEMU. The real QEMU boot test is `#[ignore]` and only
+runs when explicitly selected with `--ignored`, `ANGIUS_TEST_ISO`,
+`ANGIUS_TEST_ISO_SHA256`, and an AvanT library path.
 
 ## 3. Current Angius baseline
 
@@ -1343,8 +1344,9 @@ Negative tests:
 - Normal `cargo test` must not require QEMU.
 - Integration tests are opt-in through environment variables and are marked
   ignored by default.
-- Do not report an ignored test as a pass. The test output must show `ignored`
-  or an explicit skip reason.
+- Do not report an ignored test as a pass. The test output must show `ignored`.
+- An opted-in test must fail when its prerequisites are missing; it must not
+  return early with a success status.
 - TCG is acceptable for correctness tests but is slow; set generous timeouts
   and avoid running the full matrix on every pull request.
 - KVM may be used when available, but tests must not require it.
